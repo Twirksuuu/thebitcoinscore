@@ -25,32 +25,60 @@ jobs:
       - name: Wake up & verify Streamlit app
         run: |
           python - << 'EOF'
+          import time
           from playwright.sync_api import sync_playwright
 
           URL = "https://thebitcoinscore-7f64tlr4wik5bv3gd2pfzs.streamlit.app/"
 
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
-              page = browser.new_page()
+              context = browser.new_context(
+                  user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+              )
+              page = context.new_page()
               print(f"Navigating to {URL}...")
               page.goto(URL, wait_until="domcontentloaded", timeout=60000)
 
-              # If the app is sleeping, click the Streamlit wake-up button
               wake_selectors = [
                   "button:has-text('Yes, get this app back up!')",
                   "button:has-text('Wake up')",
                   "[data-testid='wakeup-button']",
               ]
-              for sel in wake_selectors:
-                  btn = page.locator(sel)
-                  if btn.count() > 0 and btn.first.is_visible():
-                      print(f"App was sleeping. Clicking wake button: {sel}")
-                      btn.first.click()
+
+              awake = False
+              deadline = time.time() + 150
+              while time.time() < deadline:
+                  # 1. Check if app UI is already loaded (directly or inside iframe)
+                  for frame in page.frames:
+                      try:
+                          if frame.locator("text=The Bitcoin Score").count() > 0 or frame.locator("[data-testid='stAppViewContainer']").count() > 0:
+                              awake = True
+                              break
+                      except Exception:
+                          pass
+                  if awake:
                       break
 
-              # Wait for Streamlit WebSocket & main dashboard content to render
-              page.wait_for_selector("text=The Bitcoin Score", timeout=90000)
-              page.wait_for_timeout(5000)
+                  # 2. Otherwise check if sleep wake-up button appeared (directly or inside iframe)
+                  for frame in page.frames:
+                      for sel in wake_selectors:
+                          try:
+                              btn = frame.locator(sel)
+                              if btn.count() > 0 and btn.first.is_visible():
+                                  print(f"App is sleeping. Clicking wake button: {sel}")
+                                  btn.first.click()
+                                  time.sleep(5)
+                          except Exception:
+                              pass
+
+                  time.sleep(3)
+
+              if not awake:
+                  print("Page title:", page.title())
+                  print("Body snippet:", page.inner_text("body")[:500])
+                  raise RuntimeError("Timed out waiting for Streamlit app to wake up.")
+
+              page.wait_for_timeout(8000)
               print("Streamlit app is awake and WebSocket session active!")
               browser.close()
           EOF
