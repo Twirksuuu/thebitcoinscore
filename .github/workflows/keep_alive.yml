@@ -1,0 +1,56 @@
+name: Keep Streamlit App Awake
+
+on:
+  schedule:
+    # Runs every 6 hours to prevent Streamlit Community Cloud 48h sleep
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  keep-awake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright
+          playwright install chromium
+
+      - name: Wake up & verify Streamlit app
+        run: |
+          python - << 'EOF'
+          from playwright.sync_api import sync_playwright
+
+          URL = "https://thebitcoinscore-7f64tlr4wik5bv3gd2pfzs.streamlit.app/"
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              print(f"Navigating to {URL}...")
+              page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+
+              # If the app is sleeping, click the Streamlit wake-up button
+              wake_selectors = [
+                  "button:has-text('Yes, get this app back up!')",
+                  "button:has-text('Wake up')",
+                  "[data-testid='wakeup-button']",
+              ]
+              for sel in wake_selectors:
+                  btn = page.locator(sel)
+                  if btn.count() > 0 and btn.first.is_visible():
+                      print(f"App was sleeping. Clicking wake button: {sel}")
+                      btn.first.click()
+                      break
+
+              # Wait for Streamlit WebSocket & main dashboard content to render
+              page.wait_for_selector("text=The Bitcoin Score", timeout=90000)
+              page.wait_for_timeout(5000)
+              print("Streamlit app is awake and WebSocket session active!")
+              browser.close()
+          EOF
